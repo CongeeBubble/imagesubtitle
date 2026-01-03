@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图片字幕生成器</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Noto Sans CJK,sans-serif;background:#f7f7f7;color:#222}
+.container{max-width:960px;margin:24px auto;padding:24px;background:#fff;border:1px solid #e5e5e5;border-radius:8px}
+h1{margin:0 0 16px;font-size:20px}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+label{font-size:14px}
+input[type="number"]{width:120px;padding:6px 8px;border:1px solid #ccc;border-radius:6px}
+input[type="color"]{width:44px;height:32px;border:1px solid #ccc;border-radius:6px;padding:0}
+textarea{width:100%;min-height:140px;padding:12px;border:1px solid #ccc;border-radius:8px;resize:vertical;font-size:14px;line-height:1.6}
+.btns{display:flex;gap:12px;margin-top:12px}
+button{padding:10px 16px;border:1px solid #22aa66;border-radius:8px;background:#27c26c;color:#fff;font-weight:600;cursor:pointer}
+button.secondary{border-color:#2277cc;background:#2a89f5}
+button.gray{border-color:#999;background:#bbb;color:#222}
+button:disabled{opacity:.5;cursor:not-allowed}
+#fileName{font-size:12px;color:#666}
+#drop{margin-top:8px;padding:16px;border:2px dashed #bbb;border-radius:8px;text-align:center;color:#666}
+canvas{width:100%;height:auto;border:1px solid #ddd;border-radius:8px;margin-top:16px;background:#fafafa}
+.message{margin-top:8px;font-size:12px;color:#c0392b}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>图片字幕生成器</h1>
+  <div class="row">
+    <label>选择文件</label>
+    <input type="file" id="file" accept="image/*">
+    <span id="fileName"></span>
+  </div>
+  <div id="drop">将图片拖拽到此处或使用“选择文件”</div>
+  <div class="row">
+    <label>字幕高度(px):</label>
+    <input type="number" id="barHeight" min="10" value="40">
+    <label>字体大小(px):</label>
+    <input type="number" id="fontSize" min="10" value="20">
+    <label>行间距(px):</label>
+    <input type="number" id="gap" min="0" value="4">
+    <label>字体颜色:</label>
+    <input type="color" id="fontColor" value="#ffffff">
+    <label>轮廓颜色:</label>
+    <input type="color" id="strokeColor" value="#000000">
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="autoPreview" checked> 自动预览</label>
+  </div>
+  <textarea id="text" placeholder="在此输入多行字幕，每行一个。\n示例：\n别吵\n我在给自己写钓鱼网站呢\n对，这年头\n咱们猫咪都能自己写代码了"></textarea>
+  <div class="btns">
+    <button id="generate">生成字幕图片</button>
+    <button id="save" class="secondary">保存图片</button>
+    <button id="reset" class="gray">重置</button>
+  </div>
+  <canvas id="canvas"></canvas>
+  <p id="msg" class="message"></p>
+</div>
+<script>
+const fileInput=document.getElementById('file');
+const fileNameEl=document.getElementById('fileName');
+const drop=document.getElementById('drop');
+const barHeightInput=document.getElementById('barHeight');
+const fontSizeInput=document.getElementById('fontSize');
+const gapInput=document.getElementById('gap');
+const fontColorInput=document.getElementById('fontColor');
+const strokeColorInput=document.getElementById('strokeColor');
+const textInput=document.getElementById('text');
+const autoPreview=document.getElementById('autoPreview');
+const generateBtn=document.getElementById('generate');
+const saveBtn=document.getElementById('save');
+const resetBtn=document.getElementById('reset');
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+let img=null;
+function setMsg(t){document.getElementById('msg').textContent=t||''}
+function handleFile(file){
+  if(!file) return;
+  const sizeMB=(file.size||0)/1048576;
+  if(sizeMB>20)setMsg('文件较大（>'+sizeMB.toFixed(1)+'MB），建议≤20MB');
+  const url=URL.createObjectURL(file);
+  const image=new Image();
+  image.onload=()=>{
+    img=image;
+    canvas.width=image.naturalWidth;
+    canvas.height=image.naturalHeight;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    fileNameEl.textContent=file.name+'  '+image.naturalWidth+'×'+image.naturalHeight+'  '+sizeMB.toFixed(2)+'MB';
+    if(image.naturalWidth>8000||image.naturalHeight>8000)setMsg('图片分辨率过大，可能导致内存开销');
+    else setMsg('');
+    if(autoPreview.checked) render();
+  };
+  image.onerror=()=>setMsg('图片加载失败或格式不支持');
+  image.src=url;
+}
+fileInput.addEventListener('change',e=>handleFile(e.target.files[0]));
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.style.borderColor='#2a89f5'});
+drop.addEventListener('dragleave',()=>{drop.style.borderColor='#bbb'});
+drop.addEventListener('drop',e=>{e.preventDefault();drop.style.borderColor='#bbb';const f=e.dataTransfer.files[0];handleFile(f)});
+function parseLines(v){
+  const arr=v.replace(/\r/g,'').split('\n');
+  while(arr.length&&arr[0].trim()==='')arr.shift();
+  while(arr.length&&arr[arr.length-1].trim()==='')arr.pop();
+  return arr;
+}
+function render(){
+  if(!img){setMsg('请先导入图片');return}
+  const w=img.naturalWidth,h=img.naturalHeight;
+  const lines=parseLines(textInput.value);
+  const barHeight=Math.max(10,parseInt(barHeightInput.value||'40',10));
+  const fontSize=Math.max(10,parseInt(fontSizeInput.value||'20',10));
+  const fontColor=fontColorInput.value||'#ffffff';
+  const strokeColor=strokeColorInput.value||'#000000';
+  const gap=Math.max(0,parseInt(gapInput.value||'4',10));
+  const barColor='rgba(0,0,0,0.55)';
+  const padX=16;
+  if(barHeight>h){setMsg('字幕高度大于原图高度，请减小数值');return}
+  const extraHeight = Math.max(0,(lines.length-1))*(barHeight+gap);
+  const totalHeight = h + extraHeight;
+  canvas.width=w;canvas.height=totalHeight;
+  ctx.clearRect(0,0,w,totalHeight);
+  ctx.drawImage(img,0,0,w,h);
+  let smallFont=false;
+  for(let i=0;i<lines.length;i++){
+    let y;
+    if(i===0){
+      y = h - barHeight; // 覆盖在原图底部
+    }else{
+      y = h + (i-1)*(barHeight+gap); // 追加在原图下方
+      // 复制原图底部图像带
+      ctx.drawImage(img, 0, h-barHeight, w, barHeight, 0, y, w, barHeight);
+    }
+    // 阴影遮罩整行覆盖
+    ctx.fillStyle=barColor;
+    ctx.fillRect(0,y,w,barHeight);
+    const text=lines[i];
+    if(text.trim()!==''){
+      ctx.textAlign='center';
+      ctx.textBaseline='middle';
+      ctx.fillStyle=fontColor;
+      ctx.strokeStyle=strokeColor;
+      ctx.lineWidth=2;
+      ctx.font=`${fontSize}px system-ui,-apple-system,Segoe UI,Roboto,Noto Sans CJK,sans-serif`;
+      const innerW=w-2*padX;
+      const measured=ctx.measureText(text).width;
+      const scale=Math.min(1,innerW/Math.max(1,measured));
+      let realSize=Math.floor(fontSize*scale);
+      if(realSize<10){smallFont=true;realSize=10}
+      ctx.font=`${realSize}px system-ui,-apple-system,Segoe UI,Roboto,Noto Sans CJK,sans-serif`;
+      const cx=w/2,cy=y+barHeight/2;
+      ctx.strokeText(text,cx,cy);
+      ctx.fillText(text,cx,cy);
+    }
+  }
+  if(smallFont)setMsg('部分行文本已缩小到极小字号，建议调整参数');else setMsg('');
+}
+generateBtn.addEventListener('click',render);
+saveBtn.addEventListener('click',()=>{
+  if(!img){setMsg('请先导入图片');return}
+  render();
+  const url=canvas.toDataURL('image/png');
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='subtitle_'+Date.now()+'.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+resetBtn.addEventListener('click',()=>{
+  barHeightInput.value='40';
+  fontSizeInput.value='20';
+  gapInput.value='4';
+  fontColorInput.value='#ffffff';
+  strokeColorInput.value='#000000';
+  textInput.value='';
+  setMsg('');
+  if(img){
+    ctx.drawImage(img,0,0,img.naturalWidth,img.naturalHeight);
+    if(autoPreview.checked) render();
+  }else{
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+  }
+});
+function maybeRender(){ if(autoPreview.checked) render() }
+textInput.addEventListener('input',maybeRender);
+barHeightInput.addEventListener('input',maybeRender);
+fontSizeInput.addEventListener('input',maybeRender);
+gapInput.addEventListener('input',maybeRender);
+fontColorInput.addEventListener('input',maybeRender);
+strokeColorInput.addEventListener('input',maybeRender);
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();saveBtn.click()}
+  if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();generateBtn.click()}
+});
+</script>
+</body>
+</html>
